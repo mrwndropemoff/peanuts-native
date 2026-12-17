@@ -1,0 +1,43 @@
+# A test APK of the launcher's screens, built on a GitHub-hosted Linux runner (Actions > "Test APK" > Run workflow, or a push to supported-games-tab).
+# It is the Peanuts Native app with the simulated packer (-PnxPackEngine=fake), as its own app beside the real one (package dev.nxnative.android.peanutstest,
+# "Peanuts Native peanutstest"): it shows Home, Settings and the Supported tab, and cannot prepare or play a game. Debug-signed with a key made on the
+# runner, so every build is a new signature: uninstall the previous test build before installing the next.
+name: Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [supported-games-tab]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build the test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK, NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Build
+        working-directory: android/app
+        run: ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=peanutstest -PnxPackEngine=fake -PnxGames=01007EF00011E000 apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peanuts-test-apk
+          path: android/app/out/nxnative-android.apk
+          if-no-files-found: error
