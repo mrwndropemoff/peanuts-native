@@ -374,6 +374,7 @@ final class AboutPage {
         String mine = GameCatalog.state(g.titleId);   // null: not in the library
         android.graphics.Bitmap cover = mine == null ? null : GameCatalog.cover(g.titleId);   // the player's own cover, only for a game they have
         if (cover != null) PUi.tileIcon(tile, cover);
+        else SupportedGames.coverInto(a, tile, g.titleId, false);   // a game that is not in the library: the eShop's picture, when there is one
         card.addView(tile);
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);

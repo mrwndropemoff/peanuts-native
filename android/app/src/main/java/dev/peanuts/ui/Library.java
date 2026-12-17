@@ -79,6 +79,8 @@ import java.util.function.Predicate;
  */
 public final class Library {
     private static final int ALL = HomeFilters.ALL, BUILDING = HomeFilters.BUILDING, READY = HomeFilters.READY, BUILD = HomeFilters.BUILD, NO_PROFILE = HomeFilters.NO_PROFILE;
+    /** Home's Supported tab: every game this version includes, added or not (SupportedGames); a filter of Library's own, beside HomeFilters' */
+    private static final int SUPPORTED = 5;
     private static final int REQ_NOTIFY = 71;   // the notification permission's request (nobody reads the answer: the next notification shows or does not)
     private static final String GOES_ON = " The build goes on if you leave the app.";
 
@@ -1401,7 +1403,10 @@ public final class Library {
         }
         boolean[] chipsOn = HomeFilters.chips(building, ready, toBuild, noProfile);   // no "Build needed 0", and no "All 12" beside "Ready 12"
         stateCounts = new int[] {ready, toBuild, noProfile};
+        int supportedCount = GameCatalog.all(a).size();   // the Supported tab: always there while this build carries its list of games
+        boolean onSupported = filter == SUPPORTED && supportedCount > 0;
         filter = HomeFilters.shown(filter, chipsOn);   // a chosen filter whose last game left it goes back to All, as Building does
+        if (onSupported) filter = SUPPORTED;   // not one of HomeFilters' chips: it stays while this build has its list of games
         Collections.sort(bl, (x, y) -> Integer.compare(buildRank(x), buildRank(y)));   // upstream's Prepare first, like its card, then the build, the queue in its order, what stopped
         playTimes = dev.peanuts.launch.PlayTime.all(a);   // once per render: Sort by play time and the bottom screen's card of a focused cover
         noteAdded(rows);
@@ -1414,18 +1419,20 @@ public final class Library {
             case READY: show.addAll(rd); break;
             case BUILD: show.addAll(bd); break;
             case NO_PROFILE: show.addAll(np); break;
+            case SUPPORTED: break;   // its own grid below
             default: show.addAll(allRows);
         }
         int hidden = hiddenGameCount();
         view = HomeViews.of(PeanutsPrefs.homeView(a));
         dual = BottomScreen.twoScreens(a);
         split = HomeViews.split(view, dual, docked(), widthDp(), heightDp()) && filter != BUILDING;
+        if (filter == SUPPORTED) split = false;   // the Supported tab's grid has no side pane
         int cols = HomeViews.shelf(view) ? Math.max(1, show.size()) : HomeViews.columns(view, split ? gridDp() : widthDp(), PeanutsPrefs.homeZoom(a, HomeViews.KEYS[view]));   // a pinch's change kept per view   // the bottom screen slides the way the D-pad went: a strip is one row
         gridPos.clear();
         for (int i = 0; i < show.size(); i++) gridPos.put(show.get(i).id(), i);
         showNow = filter == BUILDING ? Collections.emptyList() : new ArrayList<>(show);
         gridCols = Math.max(1, cols);
-        if (!rows.isEmpty() && filter != BUILDING) BottomScreen.only(gridPos.keySet());
+        if (!rows.isEmpty() && filter != BUILDING && filter != SUPPORTED) BottomScreen.only(gridPos.keySet());
 
         // nothing visible changed: the views stay, with their focus, their scroll position and whatever is animating
         String sig = signature(show, pc, b, buildCard, building, all, ready, toBuild, noProfile, hidden, cols) + queueSignature();
@@ -1462,6 +1469,7 @@ public final class Library {
         boolean any = !rows.isEmpty();
         tools(rows, any);
         LinearLayout chipRow = PUi.row(a);
+        if (!chipsOn[ALL] && supportedCount > 0) chip(chipRow, "All " + all, ALL);   // the Supported tab needs a way back to the library
         if (chipsOn[ALL]) chip(chipRow, "All " + all, ALL);
         if (building > 0) {
             SpannableString s = new SpannableString("Building " + building);
@@ -1471,6 +1479,7 @@ public final class Library {
         if (chipsOn[READY]) chip(chipRow, "Ready " + ready, READY);
         if (chipsOn[BUILD]) chip(chipRow, "Build needed " + toBuild, BUILD);
         if (chipsOn[NO_PROFILE]) chip(chipRow, a.getString(R.string.not_supported_yet) + " " + noProfile, NO_PROFILE);
+        if (supportedCount > 0) chip(chipRow, "Supported " + supportedCount, SUPPORTED);
         if (hidden > 0) {
             // Found in review: lets the player see and remove a confirmed-missing (or currently unreachable) game themselves, through upstream's
             // own "Game file gone → Remove" dialog, instead of this code ever deleting the record on its own
@@ -1521,7 +1530,7 @@ public final class Library {
         if (scanning) {
             int n = PeanutsPrefs.roots(a).size();
             note = PUi.add(box, PUi.small(a, "Looking in " + n + (n == 1 ? " folder…" : " folders…")), 8);
-        } else if (rows.isEmpty() && pc == null) {
+        } else if (rows.isEmpty() && pc == null && filter != SUPPORTED) {
             List<String> dirs = PeanutsPrefs.gameDirs(a);
             note = PUi.add(box, PUi.small(a, (dirs.size() == 1 ? "No games found in " + dirs.get(0) + ". Put NSP, NSZ, XCI, XCZ, .nup files or dump folders there"
                     : "No games found in your " + dirs.size() + " game folders. Put NSP, NSZ, XCI, XCZ, .nup files or dump folders in one of them") + ", then Rescan (Settings › Library)."), 8);
@@ -1555,6 +1564,13 @@ public final class Library {
             List<View> bcells = new ArrayList<>();
             for (Row r : bl) bcells.add(coverCell(r, bcell, true));   // the ones that wait and stopped too: a tap opens Builds on them
             if (!bcells.isEmpty()) grid(bcells, bcols, 16, PUi.GAP);
+            dockRoom(any);
+            afterRender(chipRow, keep, page, scrollY, user, firstRow);
+            return;
+        }
+
+        if (filter == SUPPORTED) {   // every game this version includes: one grid, the player's own games with their covers, the others with the eShop's
+            supportedGrid();
             dockRoom(any);
             afterRender(chipRow, keep, page, scrollY, user, firstRow);
             return;
@@ -1683,10 +1699,11 @@ public final class Library {
     /** The tabs again, for the top of a phone's page while it scrolls (HomeDock.pinTabs): a finger's, the controller has L and R */
     private View pinnedTabs(int all, int building, int ready, int toBuild, int noProfile, boolean[] chipsOn) {
         LinearLayout row = PUi.row(a);
-        int[] which = {ALL, BUILDING, READY, BUILD, NO_PROFILE};
-        CharSequence[] words = {"All " + all, "Building " + building, "Ready " + ready, "Build needed " + toBuild, a.getString(R.string.not_supported_yet) + " " + noProfile};
+        int supportedCount = GameCatalog.all(a).size();
+        int[] which = {ALL, BUILDING, READY, BUILD, NO_PROFILE, SUPPORTED};
+        CharSequence[] words = {"All " + all, "Building " + building, "Ready " + ready, "Build needed " + toBuild, a.getString(R.string.not_supported_yet) + " " + noProfile, "Supported " + supportedCount};
         for (int i = 0; i < which.length; i++) {
-            boolean shows = which[i] == BUILDING ? building > 0 : chipsOn[which[i]];
+            boolean shows = which[i] == BUILDING ? building > 0 : which[i] == SUPPORTED ? supportedCount > 0 : chipsOn[which[i]] || (which[i] == ALL && supportedCount > 0);
             if (!shows) continue;
             int f = which[i];
             View t = tab(words[i], f);
@@ -2066,6 +2083,22 @@ public final class Library {
             for (int k = 0; k < cols; k++) r.addView(i + k < cards.size() ? cards.get(i + k) : LazyGrid.filler(a), LazyGrid.params(a, k, colGap));
             PUi.add(gridInto != null ? gridInto : box, r, i == 0 ? 10 : rowGap);
         }
+    }
+
+    /** The Supported tab's grid: every game of this version (Find's words filter it), made row by row as they near the screen, so a cover is fetched only when it shows */
+    private void supportedGrid() {
+        List<GameCatalog.Entry> games = SupportedGames.list(a, find);
+        TextView note = PUi.small(a, "Every game this version includes. The covers of games you have not added come from Nintendo's eShop image server and stay on this device.");
+        PUi.add(box, note, 6);
+        if (games.isEmpty()) {
+            TextView none = PUi.body(a, "No supported game has \u201c" + find + "\u201d.");
+            none.setGravity(Gravity.CENTER);
+            PUi.add(box, none, 32);
+            return;
+        }
+        int cols = HomeViews.columns(HomeViews.GRID, widthDp(), PeanutsPrefs.homeZoom(a, HomeViews.KEYS[HomeViews.GRID]));
+        int cell = (gridDp() - 40 - PUi.GAP * (cols - 1)) / cols;
+        lazyGrid(games.size(), cols, 16, PUi.GAP, cell + 44, i -> SupportedGames.cell(a, games.get(i), cell));
     }
 
     /** The games' grid: count cells in rows of cols, cell(i) made only when its row comes near the screen (LazyGrid). rowDp: the least a row is high */
